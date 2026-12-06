@@ -21,6 +21,11 @@
 // KW_WISP=<url>[,<url>...]: the page's default Wisp servers (__KW_WISP__,
 // src/net.ts) instead of the project's, which refuses other origins; a
 // relative URL (/wisp/) is on the page's own origin.
+// KW_ROUTES=<host>=<url>[,<host>=<url>...]: plain-HTTP hosts the guest's
+// network answers with fetch() from <url> (a CORS proxy with the host's
+// paths under it; __KW_ROUTES__, src/config.ts DEFAULT_ROUTES), in place of
+// or besides the project's mirror, which refuses other origins, e.g.
+// deb.debian.org=https://<worker>.workers.dev (web/proxy/debian.js).
 //
 // The guest GL renderer (virgl.mjs and virgl.wasm, only with the page's GL
 // option) and the Vulkan translator (kwvk-naga.wasm, only with the Vulkan
@@ -97,6 +102,18 @@ async function buildInfo(dev: boolean) {
 		commit: commit || process.env.VERCEL_GIT_COMMIT_SHA || "",
 		date,
 	};
+}
+
+/** KW_ROUTES (see the top): host name (lower case) to an http(s) base URL. */
+function kwRoutes(v: string): Record<string, string> {
+	const routes: Record<string, string> = {};
+	for (const item of v.split(",").map((s) => s.trim()).filter(Boolean)) {
+		const i = item.indexOf("=");
+		const host = item.slice(0, i).trim().toLowerCase(), url = item.slice(i + 1).trim();
+		if (i <= 0 || !/^[a-z0-9.-]+$/.test(host) || !/^https?:\/\/[^/\s]+/.test(url)) throw new Error(`KW_ROUTES: "${item}" is not <host>=<http(s) URL>`);
+		routes[host] = url.replace(/\/+$/, "");
+	}
+	return routes;
 }
 
 /** Where Vite lists the client's bundled packages (build.license), replaced by licenses.md. */
@@ -206,10 +223,11 @@ export default defineConfig({
 			name: "unkernel:build-info",
 			async config(_, { command }) {
 				const wisp = (process.env.KW_WISP ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+				const routes = kwRoutes(process.env.KW_ROUTES ?? "");
 				return {
 					// KW_BASE: a build's only (the dev server's own middleware answers root paths).
 					...(command === "build" ? { base } : {}),
-					define: { __KW_BUILD__: JSON.stringify(await buildInfo(command === "serve")), __KW_WISP__: JSON.stringify(wisp), __KW_ISOLATE_SW__: JSON.stringify(pages && command === "build") },
+					define: { __KW_BUILD__: JSON.stringify(await buildInfo(command === "serve")), __KW_WISP__: JSON.stringify(wisp), __KW_ROUTES__: JSON.stringify(routes), __KW_ISOLATE_SW__: JSON.stringify(pages && command === "build") },
 				};
 			},
 		},

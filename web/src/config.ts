@@ -234,12 +234,8 @@ export const DISTROS_OFFERED: readonly DistroEntry[] = DISTROS;
 /** The ?distro= default. */
 export const DEFAULT_DISTRO = DISTROS_OFFERED.find((d) => d.name === "debian")?.name ?? DISTROS_OFFERED[0]?.name ?? "none";
 
-/**
- * Plain-HTTP hosts the guest's network answers with fetch() (net.ts), each
- * from a CORS-enabled mirror with the same paths under the base: Debian's
- * apt sources. ?routes=0 turns them off.
- */
-export const DEFAULT_ROUTES: Readonly<Record<string, string>> = Object.freeze({
+/** The project's routes: its mirror, which answers only the origins it knows (web.md). */
+const PROJECT_ROUTES: Readonly<Record<string, string>> = {
 	"deb.debian.org": "https://mirror.unkernel.dev/deb",
 	// The mirror's other paths, under its own name: /github/OWNER/REPO/releases/download/TAG/ASSET
 	// (llama.cpp's and Ollama's) and /ollama/v2/library/NAME/{manifests/TAG,blobs/sha256:HEX}
@@ -251,7 +247,17 @@ export const DEFAULT_ROUTES: Readonly<Record<string, string>> = Object.freeze({
 	"mirror.unkernel.dev": "https://mirror.unkernel.dev",
 	// Ladybird's apt repository (apps/browsers/ladybird.ts), as Debian's.
 	"apt.ladybird.org": "https://mirror.unkernel.dev/ladybird",
-});
+};
+
+/**
+ * Plain-HTTP hosts the guest's network answers with fetch() (net.ts), each
+ * from a CORS-enabled mirror with the same paths under the base: Debian's
+ * apt sources. The project's, with a build's KW_ROUTES (vite.config.ts) in
+ * place of or besides them: a page on an origin the project's mirror does
+ * not answer (GitHub Pages) needs a proxy of its own (web/proxy/debian.js).
+ * ?routes=0 turns them off.
+ */
+export const DEFAULT_ROUTES: Readonly<Record<string, string>> = Object.freeze({ ...PROJECT_ROUTES, ...__KW_ROUTES__ });
 
 /** The project's source, linked from About and the boot notes. */
 export const REPO = "https://github.com/pithings/unkernel";
