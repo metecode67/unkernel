@@ -141,7 +141,8 @@ deploying the page needs no kernel toolchain.
      that base bundle and the images in that directory (`<name>.erofs`, or
      `<name>.ext4` where there is no `.erofs`; `distros.json` there gives
      image ids), the other part from the local build, whatever `KW_LOCAL`
-     says.
+     says. `KW_KERNEL_TAG=<tag>` says they are that release's files (the
+     GitHub Pages workflow, Running and deploying).
   2. A local build, when one may be used: `KW_LOCAL=1` forces it,
      `KW_LOCAL=0` forbids it, and by default it is used unless `CI` or
      `VERCEL` is set (a deploy or CI build has no `vendor/` and must ship
@@ -155,7 +156,8 @@ deploying the page needs no kernel toolchain.
      v0.2.0-261127-3b71fa5) fails the build with what to do: build locally
      (`kernel/build.sh all`), cut a release, or name a release that has
      it. So a deploy (Vercel) and CI ship a release, never a local build.
-  1 and 2 show as "local build" in About (Settings), 3 as the release's tag.
+  1 and 2 show as "local build" in About (Settings) (1 the release's tag
+  with `KW_KERNEL_TAG`), 3 as the release's tag.
 - A release: the build (or a dev server, when it starts) downloads only
   `page.json` and the page loads everything from the release mirror,
   `https://mirror.unkernel.dev/github/pithings/unkernel/releases/download/<tag>/<file>`
@@ -606,8 +608,9 @@ deploying the page needs no kernel toolchain.
   `--disable-dev-shm-usage`: a container's 64 MiB `/dev/shm` runs out by
   the second page load, and the kernel worker's script then fails with
   `net::ERR_INSUFFICIENT_RESOURCES` (2026-11-29).
-- Every response carries COOP/COEP. A secure context is therefore
-  cross-origin isolated, which worker mode's shared transport needs (the
+- Every response carries COOP/COEP (on GitHub Pages, the documents and
+  worker scripts get them from `public/coi-sw.js`: Running and deploying).
+  A secure context is therefore cross-origin isolated, which worker mode's shared transport needs (the
   kernel's own memory is not shared). Anything cross-origin that the page
   loads must send CORP or be fetched with CORS (the wallpaper photos);
   WebSockets are exempt.
@@ -2362,9 +2365,11 @@ deletes it: the fresh boot changes the disk; autosuspend.ts
 
 ## Service worker and updates
 
-The page's one service worker (`public/vm-sw.js`, registered by `sw.ts`)
-has scope `/vm/`, in dev and in a build alike, and serves only the guest
-preview (below). It does not control the page: `/`, `/assets/` (the
+The page's service worker (`public/vm-sw.js`, registered by `sw.ts`)
+has scope `/vm/` (`<base>vm/` in a `KW_BASE` build), in dev and in a build
+alike, and serves only the guest preview (below). A GitHub Pages build has
+a second one, `public/coi-sw.js` at the page's base, for COOP/COEP only
+(Running and deploying). It does not control the page: `/`, `/assets/` (the
 kernel among them) and everything else the page loads go to the network
 and the HTTP cache, so a reload always runs the newest deploy. There is no
 offline copy: a cache-first page stays old whenever caching a new build
@@ -2388,7 +2393,8 @@ fails.
   so that page's status line offers a reload. The load that brought the
   new script still ran the old cached page; the next one comes from the
   network, and its `boot.ts` calls `dropLegacyScope()`, which unregisters
-  `/`. Activation never deletes other caches (`kw-apk-index-v1` is apk.ts's).
+  `/` if `vm-sw.js` holds it (not `coi-sw.js`, or another github.io site's
+  worker). Activation never deletes other caches (`kw-apk-index-v1` is apk.ts's).
 
 ## Guest preview
 
@@ -2726,6 +2732,38 @@ installs come from the data disk on later tours. `KW.showcase` has
   the newest release: deploy only after a release with this layout
   (unkernel.wasm, distros.json, the images) exists. The images are about
   77 MB of static files (alpine 4.0, debian 72.6 MB).
+- GitHub Pages (`.github/workflows/pages.yml`; Settings > Pages > Source:
+  GitHub Actions): `https://<owner>.github.io/<repository>/`, on a push
+  to main that changes the page and by hand. The release mirror refuses
+  github.io origins (checked 2026-12-06: only `page.json` answers), so the
+  workflow downloads the newest release of pithings/unkernel whose
+  `distros.json` has this checkout's ABI (or the input `release`), checks
+  the images' sha256 and builds with `KW_KERNEL`, `KW_DISTROS`, `KW_GL`,
+  `KW_VK` and `KW_KERNEL_TAG` on those files. `KW_PAGES=1`
+  (`vite.config.ts`) builds for a host that sends no headers of the
+  page's and compresses only text: Nitro's `github-pages` preset
+  (`web/.output/public/`, `index.html` and `404.html` prerendered), no
+  `.br`/`.gz`/`.zst` copies, the kernels and the Vulkan translator
+  gzipped (`unkernel.wasm-<hash>.gz`: 3.6 MiB, not 9.4; the SDK gunzips
+  them) and COOP/COEP from `public/coi-sw.js`, which `src/isolate.ts`
+  registers at the page's base: it adds them to the page's documents and
+  worker scripts (navigation preload on). A load it did not answer (the
+  first, a hard reload) registers it and reloads, at most once per tab
+  session (`kw-coi-reload` in sessionStorage); a browser that still does
+  not isolate runs the page without. `KW_BASE` (configure-pages' base
+  path) is the page's path in a build: Vite's `base`, the images' URLs
+  and the preview's `<base>vm/` (`vm-sw.js` and `vm-ws.js` take it from
+  their own URL); the manifest and the static pages' links are relative.
+  The output is about 92 MB (Pages allows 1 GB); Pages answers Range with
+  one ETag for 200 and 206, `max-age=600`. An owner's github.io sites
+  share one origin, so their storage (the data disk among it) and service
+  workers, and a guest page's root-relative link out of the preview leaves
+  the site. Measured 2026-12-06, headless Chromium (Playwright's build), a
+  4-thread container, the build under a stand-in for Pages (no COOP/COEP,
+  `/unkernel/`), Debian: the first load reloads once, then worker mode on
+  2 CPUs with OPFS, the prompt 1.9 s after the reload; four busy shell
+  loops in 7.0 s, against 14.0 s with service workers blocked (not
+  isolated: the page's thread, one CPU; prompt 1.3 s).
 - A LAN `http://` page is not a secure context: no clipboard API, no
   `deviceMemory`, no Web Locks, and no cross-origin isolation. It still
   works.

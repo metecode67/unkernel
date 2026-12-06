@@ -30,7 +30,9 @@
 	const Native = window.WebSocket;
 	if (!vmId || !Native || !(docPort > 0) || typeof BroadcastChannel !== "function" || Native.__kwPreview) return;
 
-	const PREVIEW_RE = /^\/vm\/([A-Za-z0-9_-]{1,64})\/(\d{1,5})(\/.*)?$/;
+	/** <base>vm/<vmId>/<port>[/<path>]: the page's base (KW_BASE) is this script's directory. */
+	const VM = `${new URL("./", script.src).pathname}vm/`;
+	const PREVIEW_RE = new RegExp(`^${VM.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([A-Za-z0-9_-]{1,64})\\/(\\d{1,5})(\\/.*)?$`);
 	/** The page must take the socket within this, else it fails (no page runs this kernel, or an old one). */
 	const ACCEPT_MS = 5000;
 	const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);

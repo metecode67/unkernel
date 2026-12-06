@@ -24,13 +24,18 @@
 // A build emits the kernels as hashed assets, virgl.mjs and virgl.wasm into
 // /assets/virgl-<sha256 prefix>/ (virgl.mjs finds virgl.wasm next to
 // itself), kwvk-naga.wasm as /assets/kwvk-naga-<sha256 prefix>.wasm, and
-// lists the images by their served names (servedName()), which the app
-// copies into its output itself (the page: unkernel:distro-images in its
-// vite.config.ts); `buildImages: false` lists none. A release's files are
-// the mirror's URLs in both, and nothing is emitted.
+// lists the images by their served names (servedName()) under the build's
+// base, which the app copies into its output itself (the page:
+// unkernel:distro-images in its vite.config.ts); `buildImages: false` lists
+// none. With `gzip`, the kernels and kwvk-naga.wasm are emitted gzipped
+// (unkernel.wasm-<hash>.gz; the SDK gunzips a body that starts with gzip's
+// magic, js/core/load.ts), for a host that sends files as they are and
+// compresses only text (GitHub Pages). A release's files are the mirror's
+// URLs in both, and nothing is emitted.
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { constants, gzipSync } from "node:zlib";
 import type { Plugin } from "vite";
 import { distroReply } from "../server/range.ts";
 import { GL_FILES, VK_FILE, baseSplit, pageSource, rescanImages, splitBase, type PageImage } from "./kernel.ts";
@@ -46,6 +51,8 @@ export interface KernelPluginOptions {
 	vk?: boolean;
 	/** A build lists the local images (the app copies them into its output; default true). */
 	buildImages?: boolean;
+	/** A build emits the kernels and the Vulkan translator gzipped (default false; see the top). */
+	gzip?: boolean;
 }
 
 /** The dev server's images as they are now (sizes and hashes read again: an image may have been rebuilt). */
@@ -55,7 +62,10 @@ let devImages: Promise<PageImage[]> | undefined;
 export function kernelPlugin(options: KernelPluginOptions = {}): Plugin {
 	const id = options.id ?? "virtual:unkernel-kernel";
 	const resolved = `\0${id}`;
-	const { smp: wantSmp = true, gl: wantGl = true, vk: wantVk = true, buildImages = true } = options;
+	const { smp: wantSmp = true, gl: wantGl = true, vk: wantVk = true, buildImages = true, gzip = false } = options;
+	/** A build's file: as it is, or gzipped (level 9, as the release's .wasm.gz: web/scripts/page-assets.ts). */
+	const packed = (name: string, source: Uint8Array) =>
+		gzip ? { name: `${name}.gz`, source: new Uint8Array(gzipSync(source, { level: constants.Z_BEST_COMPRESSION })) } : { name, source };
 	return {
 		name: "unkernel:kernel",
 		configureServer(server) {
@@ -84,6 +94,12 @@ export function kernelPlugin(options: KernelPluginOptions = {}): Plugin {
 				server.watcher.on("add", onFile);
 			});
 		},
+		// A release's files are on the mirror: connect to it while the page loads, so the
+		// kernel's request (after the page's modules and the preflight) skips the handshake.
+		async transformIndexHtml(_, ctx) {
+			const s = await pageSource(!!ctx.server);
+			return s.remote ? [{ tag: "link", attrs: { rel: "preconnect", href: new URL(s.remote.kernel).origin, crossorigin: "" }, injectTo: "head" }] : [];
+		},
 		resolveId: (source) => (source === id ? resolved : null),
 		async load(source) {
 			if (source !== resolved) return null;
@@ -101,7 +117,7 @@ export function kernelPlugin(options: KernelPluginOptions = {}): Plugin {
 			} else {
 				const split = await baseSplit(s.base);
 				const asset = (name: string, source: Uint8Array) =>
-					`new URL(import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: "asset", name, source })}, import.meta.url)`;
+					`new URL(import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: "asset", ...packed(name, source) })}, import.meta.url)`;
 				up = asset("unkernel.wasm", split.up);
 				if (wantSmp && split.smp) smp = asset("unkernel-smp.wasm", split.smp);
 			}
@@ -122,11 +138,14 @@ export function kernelPlugin(options: KernelPluginOptions = {}): Plugin {
 			else if (!s.vk && s.remote?.vk) vk = abs(s.remote.vk);
 			else if (s.vk && dev) vk = `new URL("/_vk/${VK_FILE}", globalThis.location.href)`;
 			else if (s.vk) {
-				const ref = this.emitFile({ type: "asset", fileName: `assets/kwvk-naga-${s.vk.sha256.slice(0, 16)}.wasm`, source: await readFile(s.vk.wasm) });
+				const vkFile = packed(`assets/kwvk-naga-${s.vk.sha256.slice(0, 16)}.wasm`, await readFile(s.vk.wasm));
+				const ref = this.emitFile({ type: "asset", fileName: vkFile.name, source: vkFile.source });
 				vk = `new URL(import.meta.ROLLUP_FILE_URL_${ref}, import.meta.url)`;
 			}
 			const images = dev ? await (devImages ??= rescanImages(s)) : buildImages || s.remote ? s.distros : [];
-			const distros = images.map(({ name, url, size, imageId }) => ({ name, url, size, ...(imageId ? { imageId } : {}) }));
+			// A build's images are under its base (/distros/ there; the mirror's URLs as they are).
+			const under = (url: string) => (!dev && url.startsWith("/") ? this.environment.config.base + url.slice(1) : url);
+			const distros = images.map(({ name, url, size, imageId }) => ({ name, url: under(url), size, ...(imageId ? { imageId } : {}) }));
 			return [
 				`export const kernelUrl = ${up};`,
 				`export const kernelSmpUrl = ${smp};`,

@@ -8,7 +8,9 @@
 // page is built, before anything is served or built. In this order:
 //   1. KW_KERNEL=<file> and/or KW_DISTROS=<dir>: that base bundle and the
 //      images in that directory (the other from the local build), whatever
-//      KW_LOCAL says.
+//      KW_LOCAL says. KW_KERNEL_TAG=<tag> says they are that release's
+//      files (downloaded for a host the mirror does not answer, GitHub
+//      Pages: .github/workflows/pages.yml), for the About dialog.
 //   2. A local build, when one may be used (localPolicy(): KW_LOCAL=1
 //      forces it, KW_LOCAL=0 forbids it, and by default it is off when CI
 //      or VERCEL is set, whose builds have no vendor/ and must ship a
@@ -19,8 +21,8 @@
 //      the release workflow attaches it); a release without it (every one
 //      before v0.2.0-261127-3b71fa5) is refused with what to do instead.
 // It logs which it picked and why (a page build between two lines of =).
-// The About dialog says "local build" for 1 and 2 and names the release
-// for 3.
+// The About dialog says "local build" for 1 (unless KW_KERNEL_TAG names
+// a release) and 2 and names the release for 3.
 //
 // A release: only page.json is downloaded (at build time, and when a dev
 // server starts), and the page loads everything from the release mirror
@@ -77,6 +79,8 @@
 //                             gives their image ids)
 //   KW_GL=<dir> | 0           the GL renderer (virgl.mjs, virgl.wasm) | none
 //   KW_VK=<dir> | 0           the Vulkan translator (kwvk-naga.wasm) | none
+//   KW_KERNEL_TAG=<tag>       KW_KERNEL's release, for the About dialog
+//                             (default: a local build)
 //   KW_KERNEL_RELEASE=<tag>   this release instead of the newest (e.g. v0.2.0)
 //   KW_MIRROR=<url>           the release mirror (the base before /<tag>/<file>)
 //   KW_LOCAL=1 | 0            use a local build when there is one (default,
@@ -118,7 +122,7 @@ const IMAGE_RE = /^([a-z0-9]+)\.(erofs|ext4)$/;
 
 /** Which kernel the page runs, for the About dialog (__KW_BUILD__). */
 export interface KernelRelease {
-	/** The release's tag, or "local" for a local build. */
+	/** The release's tag (KW_KERNEL_TAG for KW_KERNEL), or "local" for a local build. */
 	tag: string;
 	/** When it was published (ISO 8601), or the local file's time; "" if unknown. */
 	date: string;
@@ -310,14 +314,14 @@ async function scanImages(dir: string): Promise<PageImage[]> {
 	return out.sort(byName);
 }
 
-/** The local build (or KW_KERNEL / KW_DISTROS) as the page's source. */
-async function localSource(base: string, images: PageImage[], why: string): Promise<PageSource> {
+/** The local build (or KW_KERNEL / KW_DISTROS, of release `tag`) as the page's source. */
+async function localSource(base: string, images: PageImage[], why: string, tag = "local"): Promise<PageSource> {
 	const bytes = new Uint8Array(await readFile(base));
 	checkWasm(bytes, rel(base));
 	const want = await wantAbi();
 	const { abi } = await bundleInfo(bytes);
 	if (abi !== want) log(`warning: ${rel(base)} has kwemu ABI ${abi ?? "unknown"}, this checkout's include/kw_emu.h has ${want} (a stale local build?)`);
-	return { why, kernel: { tag: "local", date: (await stat(base)).mtime.toISOString(), sha256: sha256(bytes) }, linux: banner(bytes), base, distros: images, gl: null, glWhy: "", vk: null, vkWhy: "", remote: null };
+	return { why, kernel: { tag, date: (await stat(base)).mtime.toISOString(), sha256: sha256(bytes) }, linux: banner(bytes), base, distros: images, gl: null, glWhy: "", vk: null, vkWhy: "", remote: null };
 }
 
 // ---------------------------------------------------------------------------
@@ -477,7 +481,7 @@ async function withGl(s: PageSource): Promise<PageSource> {
 		if (!gl) throw new Error(`KW_GL=${kg}: no ${GL_FILES.join(" and ")} there (gl/wasm/build.sh)`);
 		return { ...s, gl, glWhy: `KW_GL=${kg}` };
 	}
-	if (s.kernel.tag !== "local") return s;
+	if (s.remote) return s;
 	const gl = await glDir(LOCAL_GL);
 	return { ...s, gl, glWhy: gl ? `a local build in ${rel(LOCAL_GL)}` : `no ${rel(LOCAL_GL)}${GL_FILES[0]} (gl/wasm/build.sh)` };
 }
@@ -500,7 +504,7 @@ async function withVk(s: PageSource): Promise<PageSource> {
 		if (!vk) throw new Error(`KW_VK=${kv}: no ${VK_FILE} there (vk/naga/build.sh)`);
 		return { ...s, vk, vkWhy: `KW_VK=${kv}` };
 	}
-	if (s.kernel.tag !== "local") return s;
+	if (s.remote) return s;
 	const vk = await vkDir(LOCAL_VK);
 	return { ...s, vk, vkWhy: vk ? `a local build in ${rel(LOCAL_VK)}` : `no ${rel(LOCAL_VK)}${VK_FILE} (vk/naga/build.sh)` };
 }
@@ -513,7 +517,8 @@ async function choose(): Promise<PageSource> {
 		if (!(await isFile(base))) throw new Error(`no base bundle ${base}${kk ? " (KW_KERNEL)" : " (kernel/build.sh base, or KW_KERNEL)"}`);
 		const images = await scanImages(dir);
 		if (!images.length) throw new Error(`no distro images (<name>.erofs) in ${dir}${kd ? " (KW_DISTROS)" : " (kernel/build.sh distro, or KW_DISTROS)"}`);
-		return localSource(base, images, `${[kk && "KW_KERNEL", kd && "KW_DISTROS"].filter(Boolean).join(" and ")} (a local build)`);
+		const tag = (kk && process.env.KW_KERNEL_TAG) || undefined;
+		return localSource(base, images, `${[kk && "KW_KERNEL", kd && "KW_DISTROS"].filter(Boolean).join(" and ")} (${tag ? `release ${tag}, KW_KERNEL_TAG` : "a local build"})`, tag);
 	}
 	const tag = process.env.KW_KERNEL_RELEASE;
 	if (tag) return releaseSource(`KW_KERNEL_RELEASE=${tag}`);
@@ -527,7 +532,7 @@ async function choose(): Promise<PageSource> {
 	return releaseSource(why);
 }
 
-const describe = (s: PageSource) => `${s.kernel.tag === "local" ? "a local build" : `release ${s.kernel.tag}`}${s.remote ? " (mirror)" : ""}, Linux ${s.linux || "?"}; ` +
+const describe = (s: PageSource) => `${s.kernel.tag === "local" ? "a local build" : `release ${s.kernel.tag}`}${s.remote ? " (mirror)" : s.kernel.tag === "local" ? "" : " (its files in the output)"}, Linux ${s.linux || "?"}; ` +
 	s.distros.map((d) => `${d.name} ${mib(d.size)}`).join(", ") + `; GL renderer: ${s.gl || s.remote?.gl ? "yes" : "none"}; Vulkan translator: ${s.vk || s.remote?.vk ? "yes" : "none"}`;
 
 let once: Promise<PageSource> | undefined;

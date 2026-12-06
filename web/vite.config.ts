@@ -2,8 +2,9 @@
 // Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
 // The unkernel page: Vite for the client (index.html, src/: React and
 // Tailwind), Nitro for the build output (.output/ with the Node preset,
-// `node .output/server/index.mjs`; .vercel/output/ on Vercel) and the
-// response headers. The page is static: it runs the base bundle
+// `node .output/server/index.mjs`; .vercel/output/ on Vercel; static
+// .output/public/ for GitHub Pages, KW_PAGES below) and the response
+// headers. The page is static: it runs the base bundle
 // unkernel.wasm (its UP and SMP kernels, hashed assets in a build) with a
 // read-only distro image read by URL, both from virtual:unkernel-kernel
 // (scripts/kernel-plugin.ts, which also answers their files on the dev
@@ -41,6 +42,16 @@
 // running dev server are left alone. Build only: a dev server still takes
 // wland from node_modules.
 //
+// GitHub Pages (.github/workflows/pages.yml; .agents/web.md, GitHub Pages):
+// KW_PAGES=1 builds for a static host that sends no headers of the page's
+// and compresses only text: Nitro's github-pages preset (.output/public/,
+// index.html and 404.html prerendered, .nojekyll), no precompressed copies
+// (the host compresses), the kernels and the Vulkan translator gzipped
+// (kernelPlugin's gzip), and COOP/COEP from a service worker
+// (public/coi-sw.js, registered by src/isolate.ts). KW_BASE=<path> is the
+// page's path on its origin in a build (default /; /<repository>/ for a
+// project site).
+//
 // /licenses.md: the repository's THIRD-PARTY.md, then each package the
 // page's bundle carries with its license text (unkernel:licenses). The dev
 // server answers it with THIRD-PARTY.md alone.
@@ -61,6 +72,11 @@ import { kernelPlugin } from "./scripts/kernel-plugin.ts";
 import { IMMUTABLE } from "./server/range.ts";
 
 const require = createRequire(import.meta.url);
+
+/** KW_PAGES=1: a GitHub Pages build (see the top). */
+const pages = process.env.KW_PAGES === "1";
+/** KW_BASE: the page's path in a build, with a slash at each end. */
+const base = `/${(process.env.KW_BASE ?? "").replace(/^\/+|\/+$/g, "")}/`.replace(/^\/\/$/, "/");
 
 const git = (...args: string[]) => {
 	try { return execFileSync("git", args, { cwd: import.meta.dirname, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); }
@@ -190,12 +206,16 @@ export default defineConfig({
 			name: "unkernel:build-info",
 			async config(_, { command }) {
 				const wisp = (process.env.KW_WISP ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-				return { define: { __KW_BUILD__: JSON.stringify(await buildInfo(command === "serve")), __KW_WISP__: JSON.stringify(wisp) } };
+				return {
+					// KW_BASE: a build's only (the dev server's own middleware answers root paths).
+					...(command === "build" ? { base } : {}),
+					define: { __KW_BUILD__: JSON.stringify(await buildInfo(command === "serve")), __KW_WISP__: JSON.stringify(wisp), __KW_ISOLATE_SW__: JSON.stringify(pages && command === "build") },
+				};
 			},
 		},
 		// src/sdk.ts's kernelUrl and kernelSmpUrl, glUrl and vkShaderUrl, and
 		// src/config.ts's distros; the dev server's /distros/, /_gl/ and /_vk/.
-		kernelPlugin(),
+		kernelPlugin({ gzip: pages }),
 		{
 			// Files in public/ are answered by Nitro's dev handler, with neither
 			// server.headers above nor the route rules below. Set the isolation
@@ -256,11 +276,13 @@ export default defineConfig({
 		tailwindcss(),
 		nitro({
 			...(wlandPkg ? { buildDir: path.join(wlandLocal, "build"), output: { dir: path.join(wlandLocal, "output") } } : {}),
+			...(pages ? { preset: "github-pages" } : {}),
 			// The kernel (9 MiB) is sent br/zstd/gzip-encoded by the Node server.
 			// Every file in the output's public directory is compressed (types
 			// it does not know count as text), which is why the distro images
-			// are copied in only afterwards (unkernel:distro-images).
-			compressPublicAssets: true,
+			// are copied in only afterwards (unkernel:distro-images). GitHub
+			// Pages sends no such copies (it compresses text itself).
+			compressPublicAssets: !pages,
 			// An earlier dev server's links to the images (web/public/distros/,
 			// gitignored): never part of a build.
 			ignore: ["public/distros/**"],

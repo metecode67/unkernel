@@ -55,7 +55,7 @@ export function AboutInfo() {
 			</p>
 			<p className="mt-5 border-t border-line pt-3 text-[12px] text-muted">
 				Made with <span className="text-fg" aria-label="love">♥</span> by <A href="https://x.com/_pi0_">Pooya Parsa</A> (<A href="https://github.com/pi0">pi0</A>){" "}
-				<span className="text-faint">· <A href={`${REPO}#-credits`}>full credits</A> · <A href="/licenses.md">licenses</A></span><br />
+				<span className="text-faint">· <A href={`${REPO}#-credits`}>full credits</A> · <A href={`${import.meta.env.BASE_URL}licenses.md`}>licenses</A></span><br />
 				sponsored by <A href="https://vercel.com/open-source-program"><span className="inline-flex items-center gap-1"><Triangle size={10} />Vercel</span></A>
 			</p>
 		</div>
