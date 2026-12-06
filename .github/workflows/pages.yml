@@ -1,0 +1,170 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 metecode67
+#
+# GitHub Pages: build the page (web/) for this repository's Pages site,
+# https://<owner>.github.io/<repository>/ (or the site's custom domain),
+# and deploy it. Needs Settings > Pages > Build and deployment > Source:
+# GitHub Actions.
+#
+# The page runs a release of pithings/unkernel (the input `release`, else
+# the newest one whose kwemu ABI is this checkout's include/kw_emu.h): its
+# base bundle unkernel.wasm, distros.json and the images it names, the GL
+# renderer (virgl.mjs, virgl.wasm) and the Vulkan translator
+# (kwvk-naga.wasm), downloaded here and shipped in the site (KW_KERNEL,
+# KW_DISTROS, KW_GL, KW_VK; KW_KERNEL_TAG names the release in About). A
+# deploy elsewhere loads them from the release mirror instead, which
+# answers only the origins it knows, and github.io is not one. A KW_PAGES=1
+# build (web/vite.config.ts): static output under the site's base path
+# (KW_BASE), the kernels and the translator gzipped, and COOP/COEP from a
+# service worker (web/public/coi-sw.js), since Pages sends no headers of
+# the page's. .agents/web.md, GitHub Pages.
+#
+# Runs on a push to main that changes the page or what it builds from, and
+# by hand (Actions > Pages > Run workflow).
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "js/**"
+      - "include/kw_emu.h"
+      - "guest/tools/distros-json.mjs"
+      - "THIRD-PARTY.md"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+    inputs:
+      release:
+        description: A release tag of pithings/unkernel (empty = the newest with this checkout's ABI)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# One deploy at a time; a newer run waits instead of cutting one off.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  UPSTREAM: pithings/unkernel
+
+jobs:
+  build:
+    name: Build the page
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          cache: true
+
+      - name: Install npm dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The newest non-draft release first (by publishing time: GitHub's
+      # lists are not in that order), skipping those built for another ABI.
+      - name: Download the release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANT_TAG: ${{ inputs.release }}
+        run: |
+          want="$(sed -n 's/^#define KW_ABI_VERSION \([0-9]*\)$/\1/p' include/kw_emu.h)"
+          [ -n "$want" ] || { echo "::error::include/kw_emu.h has no KW_ABI_VERSION"; exit 1; }
+          if [ -n "$WANT_TAG" ]; then
+            tags="$WANT_TAG"
+          else
+            tags="$(gh release list --repo "$UPSTREAM" --exclude-drafts --limit 30 --json tagName,publishedAt \
+              --jq 'sort_by(.publishedAt) | reverse | .[].tagName')"
+          fi
+          tag=""
+          for t in $tags; do
+            rm -rf probe && mkdir probe
+            if ! gh release download "$t" --repo "$UPSTREAM" --pattern distros.json --dir probe 2>/dev/null; then
+              echo "$t: no distros.json"; continue
+            fi
+            abi="$(jq -r .abi probe/distros.json)"
+            if [ "$abi" = "$want" ]; then tag="$t"; break; fi
+            echo "$t: kwemu ABI $abi, this checkout's is $want"
+          done
+          rm -rf probe
+          if [ -z "$tag" ]; then
+            echo "::error::no release of $UPSTREAM${WANT_TAG:+ named $WANT_TAG} has kwemu ABI $want (include/kw_emu.h): cut one first (.github/workflows/release.yml)"
+            exit 1
+          fi
+          mkdir -p rel
+          gh release download "$tag" --repo "$UPSTREAM" --dir rel \
+            --pattern unkernel.wasm --pattern distros.json --pattern '*.erofs' \
+            --pattern virgl.mjs --pattern virgl.wasm --pattern kwvk-naga.wasm
+          [ -s rel/unkernel.wasm ] || { echo "::error::release $tag has no unkernel.wasm"; exit 1; }
+          # Each image distros.json names, with its size and sha256.
+          node -e '
+            const fs = require("node:fs"), crypto = require("node:crypto");
+            const j = JSON.parse(fs.readFileSync("rel/distros.json", "utf8"));
+            for (const d of j.distros) {
+              const b = fs.readFileSync(`rel/${d.file}`);
+              const sum = crypto.createHash("sha256").update(b).digest("hex");
+              if (b.length !== d.size || sum !== d.sha256) { console.log(`::error::${d.file}: ${b.length} bytes, ${sum}`); process.exit(1); }
+            }
+            console.log(`ok: ${j.distros.map((d) => d.file).join(", ")}`);
+          '
+          ls -l rel
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "### Release $tag of $UPSTREAM" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Build
+        env:
+          KW_PAGES: "1"
+          KW_BASE: ${{ steps.pages.outputs.base_path }}/
+          KW_KERNEL_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          rel="$GITHUB_WORKSPACE/rel"
+          export KW_KERNEL="$rel/unkernel.wasm" KW_DISTROS="$rel"
+          if [ -s "$rel/virgl.mjs" ] && [ -s "$rel/virgl.wasm" ]; then export KW_GL="$rel"; else export KW_GL=0; fi
+          if [ -s "$rel/kwvk-naga.wasm" ]; then export KW_VK="$rel"; else export KW_VK=0; fi
+          pnpm build:web
+          du -sh web/.output/public
+          ls -l web/.output/public web/.output/public/distros
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: web/.output/public
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write # the deployment
+      id-token: write # its OIDC token
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

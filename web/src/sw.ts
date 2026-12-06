@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
 // The page's service worker (public/vm-sw.js): its registration, which
-// preview.ts shares. The scope is /vm/, the guest preview only: the page
-// and its build's files always come from the network (and the HTTP cache).
-// .agents/web.md, Guest preview, has the design.
+// preview.ts shares. The scope is /vm/ (under the page's base, KW_BASE), the
+// guest preview only: the page and its build's files always come from the
+// network (and the HTTP cache), or from coi-sw.js on GitHub Pages
+// (isolate.ts). .agents/web.md, Guest preview, has the design.
 
-const SW_URL = "/vm-sw.js";
-const SCOPE = "/vm/";
+const SW_URL = `${import.meta.env.BASE_URL}vm-sw.js`;
+const SCOPE = `${import.meta.env.BASE_URL}vm/`;
 /** The tab came back after this long: check for a new vm-sw.js again. */
 const RECHECK_MS = 3600_000;
 
@@ -56,11 +57,14 @@ async function register(): Promise<ServiceWorkerRegistration> {
  * where it answered / and /assets/ from the Cache API. Drop that
  * registration (the worker itself deleted its caches when the new
  * vm-sw.js reached it). Called on every load, not only once the preview
- * starts, so that the next load cannot come from it.
+ * starts, so that the next load cannot come from it. Only vm-sw.js's: on
+ * GitHub Pages coi-sw.js may hold that scope, and another site of the
+ * origin (github.io) one of its own.
  */
 export function dropLegacyScope(): void {
 	if (!swSupported()) return;
 	navigator.serviceWorker.getRegistration("/").then((old) => {
-		if (old && new URL(old.scope).pathname === "/") return old.unregister();
+		const script = (old?.active ?? old?.waiting ?? old?.installing)?.scriptURL ?? "";
+		if (old && new URL(old.scope).pathname === "/" && new URL(script, location.href).pathname === "/vm-sw.js") return old.unregister();
 	}).catch(() => {});
 }

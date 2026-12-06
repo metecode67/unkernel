@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (C) 2026 Pooya Parsa <pooya@pi0.io> -->
 <!--
-  /reset.html: clear what the page keeps in this browser (service worker
+  reset.html: clear what the page keeps in this browser (service worker
   registrations, the Cache API, IndexedDB, localStorage, sessionStorage),
   for a page that is stuck on stale state. The persistent data disk
   (IndexedDB kwdisk:kwdata-v1 and the OPFS directory kwdisk/kwdata-v1) is
@@ -35,7 +35,7 @@
 	<label><input type="checkbox" id="disk"> <span class="warn">Also delete the persistent data disk (<code>/data</code>: OPFS <code>kwdisk/kwdata-v1</code> and IndexedDB <code>kwdisk:kwdata-v1</code>, the copy from before OPFS). This cannot be undone.</span></label>
 	<button id="go">Reset</button>
 	<pre id="log"></pre>
-	<p><a href="/">Back to the page</a></p>
+	<p><a href="./">Back to the page</a></p>
 </main>
 <script>
 "use strict";

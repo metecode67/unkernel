@@ -13,6 +13,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./components/App.tsx";
 import { readConfig } from "./config.ts";
 import { initDrop } from "./drop.ts";
+import { isolate } from "./isolate.ts";
 import { KW } from "./kw.ts";
 import { previewEscape } from "./preview.ts";
 import { checkSupport } from "./sdk.ts";
@@ -27,6 +28,10 @@ if (back) {
 	location.replace(back);
 	await new Promise(() => {});
 }
+
+// A host without COOP/COEP (GitHub Pages): a service worker adds them, which
+// may take this page loading again (isolate.ts).
+if (await isolate()) await new Promise(() => {});
 
 // A macOS window has round bottom corners, which the Dock runs into
 // (style.css, .mac-window); a fullscreen window covers the whole screen and
