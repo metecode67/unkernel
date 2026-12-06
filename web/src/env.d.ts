@@ -16,6 +16,9 @@ declare const __KW_BUILD__: {
 /** KW_WISP at build time, split at commas: the page's default Wisp servers (net.ts); empty for the project's own. */
 declare const __KW_WISP__: readonly string[];
 
+/** KW_ROUTES at build time: host name to base URL, routes in place of or besides the project's (config.ts DEFAULT_ROUTES). */
+declare const __KW_ROUTES__: Readonly<Record<string, string>>;
+
 /** KW_PAGES=1 at build time: the host sends no COOP/COEP, so a service worker adds them (isolate.ts, public/coi-sw.js). */
 declare const __KW_ISOLATE_SW__: boolean;
 

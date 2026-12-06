@@ -19,6 +19,13 @@
 # service worker (web/public/coi-sw.js), since Pages sends no headers of
 # the page's. .agents/web.md, GitHub Pages.
 #
+# The guest's network: the project's mirror (apt's deb.debian.org) and Wisp
+# server refuse github.io too. The repository variables KW_ROUTES and
+# KW_WISP (Settings > Secrets and variables > Actions > Variables) give the
+# page its own: KW_ROUTES=deb.debian.org=https://<worker>.workers.dev for a
+# CORS proxy of Debian's archive (web/proxy/debian.js), KW_WISP=wss://<host>/
+# for a Wisp server (web/vite.config.ts).
+#
 # Runs on a push to main that changes the page or what it builds from, and
 # by hand (Actions > Pages > Run workflow).
 name: Pages
@@ -140,6 +147,9 @@ jobs:
           KW_PAGES: "1"
           KW_BASE: ${{ steps.pages.outputs.base_path }}/
           KW_KERNEL_TAG: ${{ steps.release.outputs.tag }}
+          # The page's own CORS proxies and Wisp servers (see the top); empty: the project's.
+          KW_ROUTES: ${{ vars.KW_ROUTES }}
+          KW_WISP: ${{ vars.KW_WISP }}
         run: |
           rel="$GITHUB_WORKSPACE/rel"
           export KW_KERNEL="$rel/unkernel.wasm" KW_DISTROS="$rel"

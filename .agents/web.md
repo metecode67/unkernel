@@ -631,10 +631,18 @@ deploying the page needs no kernel toolchain.
   which `net.ts` makes `DEFAULT_WISP_SERVERS`; a relative URL such as
   `/wisp/` is on the page's own origin, `ws:` or `wss:` as the page is
   `http:` or `https:`), or loaded with `?wisp=`, which overrides it.
-  Without `KW_WISP` the default is the project's server. Debian's route
-  (mirror.unkernel.dev/deb) answered another origin with
-  `Access-Control-Allow-Origin: *` (2026-11-28), so apt needs no build
-  setting of its own. A `ws://`
+  Without `KW_WISP` the default is the project's server. The mirror refuses
+  other origins too (checked 2026-12-06 from github.io: 403 `Origin not
+  allowed` on a request its cache does not answer, and on a preflight; a
+  cached file comes with `Access-Control-Allow-Origin: *`), so such a page
+  needs its own routes: built with `KW_ROUTES=<host>=<url>[,...]`
+  (`vite.config.ts` defines `__KW_ROUTES__`, which `DEFAULT_ROUTES`
+  takes in place of or besides the project's), e.g.
+  `deb.debian.org=https://<worker>.workers.dev` for `web/proxy/debian.js`,
+  a Cloudflare Worker that serves Debian's `/debian/` and
+  `/debian-security/` with CORS to the origins of its `ORIGINS` variable
+  (apt checks the signed InRelease and every file's hash, so the proxy is
+  trusted for availability only). A `ws://`
   server is blocked as mixed content on an `https://` page.
 - Tailscale (`?tailscale=1`, off by default; Settings, Network;
   `tailscale.ts`, described at its top): the network becomes a spec with
@@ -2755,8 +2763,12 @@ installs come from the data disk on later tours. `KW.showcase` has
   and the preview's `<base>vm/` (`vm-sw.js` and `vm-ws.js` take it from
   their own URL); the manifest and the static pages' links are relative.
   The output is about 92 MB (Pages allows 1 GB); Pages answers Range with
-  one ETag for 200 and 206, `max-age=600`. An owner's github.io sites
-  share one origin, so their storage (the data disk among it) and service
+  one ETag for 200 and 206, `max-age=600`. The project's mirror and Wisp
+  server refuse github.io (Rules, the guest network): the repository
+  variables `KW_ROUTES` and `KW_WISP` give the build the page's own (apt
+  through `web/proxy/debian.js`: `apt-get update` and `apt-get install
+  hello` checked 2026-12-06 with the worker under Node). An owner's
+  github.io sites share one origin, so their storage (the data disk among it) and service
   workers, and a guest page's root-relative link out of the preview leaves
   the site. Measured 2026-12-06, headless Chromium (Playwright's build), a
   4-thread container, the build under a stand-in for Pages (no COOP/COEP,
